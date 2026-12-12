@@ -1,34 +1,91 @@
-# Firmador
+<p align="center"><img src="docs/assets/banner.svg" width="100%" alt="pdf-signer: Drop a PDF, pick who signs, get it back signed"></p>
 
-Eliges quién firma, sueltas el PDF y se descarga firmado. Si hay duda sobre el lugar, muestra la hoja para ajustarlo: la firma se arrastra y cambia de tamaño desde las esquinas.
+pdf-signer puts a person's signature image in the right place of a PDF. You pick who signs and drop the file: it finds that person's name, stamps the signature above it and downloads the signed copy. It is a static page plus a small Android app, with no server, so the PDF never leaves the device. The interface is in Spanish, under the name **Firmador**.
 
-Es una página estática. Los PDF no salen del dispositivo.
+> **Status:** in use since December 2026.
 
-## Firmas y contraseña
+Live site: **https://fozzy3.github.io/pdf-signer/** (the signatures are encrypted; it opens with a password)
 
-Las firmas se publican cifradas (AES-GCM, llave derivada de la contraseña con PBKDF2-SHA256, 600.000 iteraciones). Sin la contraseña no se pueden ver ni usar.
+<p align="center"><img src="docs/assets/screenshot.png" width="100%" alt="Firmador on a computer, with the signature being adjusted from its corners, and on a phone, with the PDF already signed. The person, the signature and the document are made up."></p>
 
-1. Guarda cada imagen en `firmas/` con el nombre completo de la persona: `Ana Lucía Peña Ruiz.png`. Esa carpeta está en `.gitignore`.
-2. Ejecuta `node cifrar.mjs` y escribe la contraseña. El resultado queda en `public/firmas.js`.
-3. Para cambiar la contraseña: `CAMBIAR=1 node cifrar.mjs`.
+> [!NOTE]
+> It stamps an image. It is not a certified digital signature, and it warns you when a PDF already has one, because stamping would invalidate it.
 
-La página publicada incluye el archivo cifrado, así que cualquiera puede descargarlo y probar contraseñas. Usa cuatro o cinco palabras al azar. Cambiar la contraseña no protege las versiones que ya estén en el historial de git.
+## What it does
 
-Las firmas que se agregan desde la página quedan solo en ese navegador, sin cifrar.
+- Finds the signer's name in the PDF text in any order, with or without accents, and places the signature above it, in the "Firma" column of a table or on a `Firma:____` line.
+- Signs on its own only when there is a single clear, blank spot. When in doubt it shows the page and waits: you drag the signature and resize it from its corners.
+- Asks before signing when the printed name is not exactly the saved one, and places nothing when the name is not there.
+- Checks every signed PDF against the original before handing it over.
+- Takes several PDFs at once.
+- On Android, it appears under "Open with" and sends the signed PDF to WhatsApp.
 
-## App de Android
+```mermaid
+flowchart LR
+  P[PDF + signer] --> R[pdf.js reads text and positions]
+  R --> D{One clear, blank spot?}
+  D -->|yes| S[pdf-lib stamps the signature]
+  D -->|in doubt| V[You adjust it on the page]
+  V --> S
+  S --> C[Compare with the original]
+  C --> O[Download, or WhatsApp on Android]
+```
 
-`android/construir.sh` crea `android/firmador.apk` con esta misma página adentro. Agrega lo que el navegador no puede: aparecer en «Abrir con» y enviar el PDF firmado a WhatsApp. No pide permiso de internet.
+It reads text PDFs only. On a scanned PDF you place the signature by hand.
 
-- Necesita Java, el SDK de Android con `build-tools;36.1.0` y `platforms;android-36`, y Android 10 o superior en el celular.
-- Si cambian las firmas o la página, hay que construirla e instalarla otra vez.
-- Guarda una copia de `android/llave.jks`. Sin ella no se puede actualizar la app ya instalada: toca desinstalarla primero.
+## Stack
 
-## Comandos
+JavaScript (ES modules, no build step) · pdf.js · @cantoo/pdf-lib · Web Crypto · Java (Android WebView, no Gradle) · GitHub Actions · GitHub Pages
 
-- Usar en el PC: `python3 -m http.server 8123 --bind 127.0.0.1 -d public` y abrir http://127.0.0.1:8123
-- Pruebas: `node --test` (Node 22 o superior)
-- Ver qué decidiría con PDF reales: `node corpus.js "Nombre Completo" <carpeta>`
-- Publicar: cada push a `main` despliega `public/` en GitHub Pages. El despliegue se detiene si hay firmas sin cifrar.
+## Run it
 
-Estampa una imagen; no es una firma digital certificada.
+Needs Node 22 or later for the tests and the encryption script.
+
+```bash
+python3 -m http.server 8123 --bind 127.0.0.1 -d public   # then open http://127.0.0.1:8123
+node --test
+node corpus.js "Full Name" <folder>                      # what it would decide on real PDFs
+```
+
+Every push to `main` deploys `public/` to GitHub Pages. The deployment stops if the repo holds an unencrypted signature or a PDF.
+
+### Signatures and password
+
+1. Save each image in `firmas/` with the person's full name: `Ana Lucía Peña Ruiz.png`. Git ignores that folder.
+2. Run `node cifrar.mjs` and type the password. It writes the encrypted signatures to `public/firmas.js`.
+3. To change the password, run `CAMBIAR=1 node cifrar.mjs`.
+
+The signatures are encrypted with AES-GCM, using a key derived from the password with PBKDF2-SHA256 (600,000 iterations). The encrypted file is public, so anyone can download it and try passwords: use four or five random words. Changing the password does not protect the versions already in the git history.
+
+Signatures added from the page itself stay in that browser, unencrypted.
+
+### Android app
+
+```bash
+android/construir.sh   # writes android/firmador.apk
+```
+
+It needs Java and the Android SDK with `build-tools;36.1.0` and `platforms;android-36`. The app runs on Android 10 or later and does not ask for internet permission. It carries a copy of the page, so build and install it again when the signatures or the page change.
+
+The first build creates `android/llave.jks`, the key that signs the app. Keep a copy: without it, an installed app has to be uninstalled before a new version goes in.
+
+## Structure
+
+```
+public/                the page, the only folder that is published
+  app.js               screen, reading, stamping and checking
+  detectar.js          decides where the signature goes
+  caja.js              moving and resizing the signature
+  cifrado.js           encryption and decryption
+  firmas.js            encrypted signatures, written by cifrar.mjs
+  vendor/              pdf.js and pdf-lib, with their licenses
+android/               Android app: one Java file around public/
+cifrar.mjs             encrypts firmas/ into public/firmas.js
+corpus.js              runs the detector over a folder of PDFs
+*.test.js              tests
+docs/assets/           images for this README
+```
+
+## Credits
+
+Carlos Mora ([@Fozzy3](https://github.com/Fozzy3)). It uses [pdf.js](https://github.com/mozilla/pdf.js) and [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib).

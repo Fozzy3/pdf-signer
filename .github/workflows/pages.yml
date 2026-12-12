@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Ninguna firma ni PDF sin cifrar
         run: |
-          if git ls-files | grep -iE '^firmas/|\.(pdf|jpe?g|webp)$|\.png$' | grep -vx 'public/icono.png'; then
+          if git ls-files | grep -iE '^firmas/|\.(pdf|jpe?g|webp)$|\.png$' | grep -vxE 'public/icono\.png|docs/assets/screenshot\.png'; then
             echo "::error::Hay firmas o documentos sin cifrar en el repositorio."; exit 1
           fi
           grep -qE "^export const CIFRADO = '[A-Za-z0-9+/=]{100,}'$" public/firmas.js || { echo "::error::Faltan las firmas cifradas. Ejecuta: node cifrar.mjs"; exit 1; }

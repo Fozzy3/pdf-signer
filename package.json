@@ -1,1 +1,1 @@
-{ "name": "firmador", "private": true, "type": "module", "scripts": { "test": "node --test" } }
+{ "name": "pdf-signer", "private": true, "type": "module", "scripts": { "test": "node --test" } }

@@ -1,0 +1,6 @@
+# Solo se publica public/firmas.js, que va cifrado
+/firmas/
+*.pdf
+.playwright-cli/
+.impeccable/
+node_modules/

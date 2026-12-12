@@ -1,0 +1,33 @@
+name: Publicar en GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publicar:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ninguna firma ni PDF sin cifrar
+        run: |
+          if git ls-files | grep -iE '^firmas/|\.(pdf|jpe?g|webp)$|\.png$' | grep -vx 'public/icono.png'; then
+            echo "::error::Hay firmas o documentos sin cifrar en el repositorio."; exit 1
+          fi
+          grep -qE "^export const CIFRADO = '[A-Za-z0-9+/=]{100,}'$" public/firmas.js || { echo "::error::Faltan las firmas cifradas. Ejecuta: node cifrar.mjs"; exit 1; }
+      - run: node --test
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v5

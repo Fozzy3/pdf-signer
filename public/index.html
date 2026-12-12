@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#eef0f3">
+<title>Firmador</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono.png">
+<link rel="apple-touch-icon" href="icono.png">
+<link rel="stylesheet" href="estilo.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<p id="carga">Abriendo… Si esta pantalla no cambia, actualiza el navegador.</p>
+<form id="candado" hidden>
+  <h1>Firmador</h1>
+  <p>Las firmas están cifradas. Escribe la contraseña para abrirlas.</p>
+  <label for="clave">Contraseña</label>
+  <input type="password" id="clave" autocomplete="current-password" required>
+  <label class="casilla"><input type="checkbox" id="recordar" checked> Recordar en este dispositivo</label>
+  <p id="error-clave" role="alert"></p>
+  <button id="entrar" class="principal">Abrir</button>
+</form>
+
+<main hidden>
+  <header class="fila">
+    <h1>Firmador</h1>
+    <button type="button" id="bloquear" class="discreto" hidden>Bloquear</button>
+  </header>
+
+  <div id="panel">
+    <section aria-labelledby="t-firmas">
+      <h2 id="t-firmas">¿Quién firma?</h2>
+      <div id="firmas" role="radiogroup" aria-labelledby="t-firmas"></div>
+      <button type="button" id="agregar">Agregar firma</button>
+      <button type="button" id="quitar-firma" class="discreto" hidden>Quitar esta firma</button>
+      <p id="error-firmas" role="alert"></p>
+    </section>
+
+    <label id="soltar" hidden>
+      <input type="file" id="archivos" accept="application/pdf,.pdf" multiple>
+      <strong id="t-soltar">Elegir PDF</strong>
+      <span class="solo-raton">o suéltalo en cualquier parte</span>
+    </label>
+
+    <ul id="lista" aria-label="Documentos"></ul>
+  </div>
+
+  <section id="visor" aria-labelledby="t-visor" hidden>
+    <h2 id="t-visor"></h2>
+    <p id="aviso" role="status"></p>
+    <div id="hoja"><canvas id="lienzo"></canvas><div id="capa"></div></div>
+    <div id="barra">
+      <div id="paginas" class="fila">
+        <button type="button" id="anterior">Anterior</button>
+        <span id="pagina"></span>
+        <button type="button" id="siguiente">Siguiente</button>
+      </div>
+      <p id="verif" role="status"></p>
+      <div class="fila">
+        <button type="button" id="firmar" class="principal">Firmar y descargar</button>
+        <button type="button" id="compartir">Guardar o enviar</button>
+        <button type="button" id="descargar" class="principal">Descargar</button>
+        <button type="button" id="corregir">Corregir</button>
+        <button type="button" id="otra">Otra firma</button>
+        <button type="button" id="quitar">Quitar</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="nueva" aria-labelledby="t-nueva">
+  <form method="dialog">
+    <h2 id="t-nueva">Agregar firma</h2>
+    <label for="nombre">Nombre completo</label>
+    <input id="nombre" autocomplete="off" required aria-describedby="ayuda-nombre">
+    <small id="ayuda-nombre">Con los nombres y apellidos que aparecen en los documentos.</small>
+    <label for="imagen">Imagen de la firma</label>
+    <input id="imagen" type="file" accept="image/*" required>
+    <img id="muestra" alt="Firma recortada" hidden>
+    <p id="error-firma" role="alert"></p>
+    <div class="fila">
+      <button type="button" id="guardar" class="principal">Guardar firma</button>
+      <button type="button" id="cancelar">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

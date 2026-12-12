@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Para los íconos de un solo color de Android 13 en adelante. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:strokeColor="#fff" android:strokeWidth="3.4" android:strokeLineCap="round" android:strokeLineJoin="round"
+    android:pathData="M59,30H39a4,4 0 0 0 -4,4v40a4,4 0 0 0 4,4h29a4,4 0 0 0 4,-4V43zv9a4,4 0 0 0 4,4h9M41.500,65c3,-5 6,-14 9,-13.500c3,0.500 -1,8 -2,12c2,-5 5,-8 7,-7.500c2,0.500 -1,5 1,6c2,1 4,-5 6,-4" />
+</vector>

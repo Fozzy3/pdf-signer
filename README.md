@@ -61,8 +61,11 @@ Signatures added from the page itself stay in that browser, unencrypted.
 
 ### Android app
 
+Download: **[firmador.apk](https://github.com/Fozzy3/pdf-signer/releases/latest/download/firmador.apk)**. It does not update itself: download it again and install it over the old one, which keeps the saved password. The page installed from Chrome ("Firmador web") is not this app and does not appear under "Open with".
+
 ```bash
 android/construir.sh   # writes android/firmador.apk
+gh release create v<date> android/firmador.apk
 ```
 
 It needs Java and the Android SDK with `build-tools;36.1.0` and `platforms;android-36`. The app runs on Android 10 or later and does not ask for internet permission. It carries a copy of the page, so build and install it again when the signatures or the page change.

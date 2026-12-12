@@ -16,6 +16,14 @@ La página publicada incluye el archivo cifrado, así que cualquiera puede desca
 
 Las firmas que se agregan desde la página quedan solo en ese navegador, sin cifrar.
 
+## App de Android
+
+`android/construir.sh` crea `android/firmador.apk` con esta misma página adentro. Agrega lo que el navegador no puede: aparecer en «Abrir con» y enviar el PDF firmado a WhatsApp. No pide permiso de internet.
+
+- Necesita Java, el SDK de Android con `build-tools;36.1.0` y `platforms;android-36`, y Android 10 o superior en el celular.
+- Si cambian las firmas o la página, hay que construirla e instalarla otra vez.
+- Guarda una copia de `android/llave.jks`. Sin ella no se puede actualizar la app ya instalada: toca desinstalarla primero.
+
 ## Comandos
 
 - Usar en el PC: `python3 -m http.server 8123 --bind 127.0.0.1 -d public` y abrir http://127.0.0.1:8123

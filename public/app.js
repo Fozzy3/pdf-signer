@@ -227,7 +227,10 @@ async function leerTodo(pdf) {
 }
 
 const archivoFirmado = d => new File([d.salida], d.nombre.replace(/\.pdf$/i, '') + ' - firmado.pdf', { type: 'application/pdf' })
-function descargar(d) {
+const app = window.FirmadorApp // solo existe dentro del APK (android/)
+const enBase64 = blob => new Promise((si, no) => { const r = new FileReader(); r.onload = () => si(r.result.split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(blob) })
+async function descargar(d) {
+  if (app) return d.uri = app.guardar(archivoFirmado(d).name, await enBase64(archivoFirmado(d)), d.uri ?? '')
   const a = document.createElement('a'), f = archivoFirmado(d)
   Object.assign(a, { href: URL.createObjectURL(f), download: f.name })
   a.click()
@@ -256,7 +259,7 @@ async function recibir(archivos) {
       for (let n = 1; n <= d.pdf.numPages; n++) d.girada.push((await d.pdf.getPage(n)).rotate !== 0)
       d.digital = new TextDecoder('latin1').decode(d.bytes).includes('/ByteRange')
       await colocar(d)
-      if (d.seguro) { await estampar(d); descargar(d) }
+      if (d.seguro) { await estampar(d); await descargar(d) }
     } catch (e) { fallo(d, e) }
     pintarLista()
   }
@@ -301,9 +304,12 @@ function ver(d, mover) {
   $('hoja').hidden = $('barra').hidden = error
   $('paginas').hidden = error || d.paginas.length < 2
   $('otra').hidden = $('quitar').hidden = $('firmar').hidden = firmado
-  $('descargar').hidden = $('corregir').hidden = !firmado
-  $('compartir').hidden = !firmado || !navigator.canShare?.({ files: [archivoFirmado(d)] })
-  const celular = matchMedia('(pointer: coarse)').matches && !$('compartir').hidden // el iPhone puede frenar la descarga automática
+  $('corregir').hidden = !firmado
+  $('descargar').hidden = !firmado || !!app
+  $('whatsapp').hidden = !firmado || !d.uri
+  $('compartir').hidden = !firmado || !(app ? d.uri : navigator.canShare?.({ files: [archivoFirmado(d)] }))
+  const celular = !app && matchMedia('(pointer: coarse)').matches && !$('compartir').hidden // el iPhone puede frenar la descarga automática
+  if (app) $('compartir').textContent = 'Otra app'
   $('compartir').className = celular ? 'principal' : ''
   $('descargar').className = celular ? '' : 'principal'
   if (!error) pintarPagina()
@@ -349,14 +355,14 @@ function pintarVerificacion() {
   const d = actual, hay = d.puestos.length > 0, bien = verificado(d)
   if (d.estado === 'firmado') {
     $('verif').className = 'bien'
-    return $('verif').textContent = `Listo. La firma quedó ${bien ? lugar(d) : 'donde la pusiste'}.`
+    return $('verif').textContent = `Listo. La firma quedó ${bien ? lugar(d) : 'donde la pusiste'}.${!app ? '' : d.uri ? ' El PDF está en Descargas.' : ' No pude guardar el PDF en Descargas.'}`
   }
   $('verif').className = bien ? 'bien' : hay ? 'mal' : ''
   $('verif').textContent = !hay ? (d.opciones?.length ? `Toca el espacio donde firma ${d.firma.nombre}.` : `Toca la hoja donde va la firma de ${d.firma.nombre}.`)
     : d.confirmar && bien ? d.motivo
     : bien ? `La firma está ${lugar(d)}.`
     : `La firma no está sobre el nombre de ${d.firma.nombre}.`
-  $('firmar').textContent = d.confirmar && bien ? 'Sí, es la misma persona: firmar' : bien || !hay ? 'Firmar y descargar' : 'Firmar ahí de todos modos'
+  $('firmar').textContent = d.confirmar && bien ? 'Sí, es la misma persona: firmar' : bien || !hay ? (app ? 'Firmar' : 'Firmar y descargar') : 'Firmar ahí de todos modos'
   $('firmar').disabled = $('quitar').disabled = !hay
   $('otra').textContent = hay ? 'Otra firma' : 'En otro lugar'
 }
@@ -450,14 +456,15 @@ $('firmar').onclick = async () => {
   const reconocido = verificado(d) && d.confirmar
   try {
     await estampar(d)
-    descargar(d)
+    await descargar(d)
     if (reconocido) { (alias[d.firma.id] ??= []).push(reconocido); localStorage.alias = JSON.stringify(alias) } // la próxima vez no pregunta
   } catch (e) { fallo(d, e) }
   $('firmar').disabled = false
   if (d === actual) ver(d, true); else pintarLista()
 }
 $('descargar').onclick = () => descargar(actual)
-$('compartir').onclick = () => navigator.share({ files: [archivoFirmado(actual)] }).catch(() => {}) // cancelar no es un error
+$('whatsapp').onclick = () => app.enviar(actual.uri, true)
+$('compartir').onclick = () => app ? app.enviar(actual.uri, false) : navigator.share({ files: [archivoFirmado(actual)] }).catch(() => {}) // cancelar no es un error
 $('corregir').onclick = () => { Object.assign(actual, { estado: 'revisar', motivo: '', confirmar: undefined }); ver(actual, true) }
 
 const abierto = () => !document.querySelector('main').hidden && !$('nueva').open
@@ -480,12 +487,24 @@ async function entrar(llave) {
   }
   mostrar()
 }
+// "Abrir con Firmador": Android guarda el PDF y la página lo recoge en cuanto está abierta.
+window.recibirDeApp = async () => {
+  if (!app || document.querySelector('main').hidden) return
+  const nuevos = JSON.parse(app.pendientes())
+  if (!nuevos.length) return
+  $('nueva').close()
+  recibir(await Promise.all(nuevos.map(async ({ ruta, nombre }) => {
+    const r = await fetch(ruta)
+    return new File([await r.blob()], /\.pdf$/i.test(nombre) ? nombre : nombre + '.pdf', { type: 'application/pdf' })
+  })))
+}
 function mostrar() {
   $('carga').hidden = true
   $('candado').hidden = true
   document.querySelector('main').hidden = false
   $('bloquear').hidden = !CIFRADO
   pintarFirmas()
+  recibirDeApp()
 }
 $('candado').onsubmit = async e => {
   e.preventDefault()

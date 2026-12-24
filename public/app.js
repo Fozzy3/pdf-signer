@@ -1,9 +1,13 @@
 import * as pdfjs from './vendor/pdfjs/pdf.min.mjs'
-import { PDFDocument, degrees } from './vendor/pdf-lib/pdf-lib.esm.min.js'
+import { PDFDocument, StandardFonts, degrees, drawImage, rgb } from './vendor/pdf-lib/pdf-lib.esm.min.js'
 import { detectar, leerPagina, sobreNombre } from './detectar.js'
 import { dentro, redimensionar } from './caja.js'
 import { descifrar, exportar, importar, llaveDe } from './cifrado.js'
 import { CIFRADO } from './firmas.js'
+import { incrustar } from './imagen.js'
+import { COLA, dibujar, fechaHora } from './sello.js'
+import { DIBUJOS, leer, pintar } from './figura.js'
+import { aTexto, comprobar, leerCodigos, sellar, sinCodigos } from './registro.js'
 
 const V = new URL('./vendor/pdfjs/', import.meta.url).href
 pdfjs.GlobalWorkerOptions.workerSrc = V + 'pdf.worker.min.mjs'
@@ -17,22 +21,69 @@ let delSitio = [], locales = JSON.parse(localStorage.firmas ?? '[]'), firmas = [
 const alias = JSON.parse(localStorage.alias ?? '{}') // { id: [como aparece en los PDF] }, ya confirmado por la persona
 const aliasDe = f => [...f.alias ?? [], ...alias[f.id] ?? []]
 const firmaActual = () => firmas.find(f => f.id === localStorage.ultima) ?? firmas[0]
+let llaveSellos // va cifrada con las firmas del sitio; sin ella no hay sello, porque no habría cómo comprobarlo
+const TIPOS = { ...Object.fromEntries(Object.entries(DIBUJOS).map(([k, d]) => [k, d.nombre])), no: 'Sin sello' }
+const sellos = JSON.parse(localStorage.sellos ?? '{}') // { id: tipo }, solo las firmas que no siguen al predeterminado
+let defecto = localStorage.defecto ?? 'puntos'
+const engrosa = f => f.sello || locales.includes(f)
+const selloDe = f => !llaveSellos ? 'no' : sellos[f.id] ?? (engrosa(f) ? defecto : 'no')
+
+const ICONOS = {
+  bien: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M8 12.5l2.7 2.7L16 9.8', ojo: 'M12 4 2.8 20h18.4zM12 10v4M12 17v.01', mal: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7.5v5M12 16v.01',
+  espera: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2', no: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5.6 18.4 18.4 5.6',
+}
+const crear = (tipo, props = {}, ...hijos) => { const e = Object.assign(document.createElement(tipo), props); e.append(...hijos); return e }
+const icono = clase => { const t = crear('template', { innerHTML: `<svg class="icono ${clase}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONOS[clase]}"/></svg>` }); return t.content.firstChild }
+const tarjeta = (nombre, clase, marcada, alElegir, ...hijos) => {
+  const r = crear('input', { type: 'radio', name: nombre, checked: marcada })
+  r.onchange = alElegir
+  return crear('label', { className: 'tarjeta ' + clase }, r, ...hijos)
+}
+
+const EJEMPLO = Uint8Array.of(94, 11, 0, 189, 158, 101, 0, 249, 26, 126) // datos cualquiera, para mostrar cómo se ve cada sello
+const miniatura = tipo => {
+  if (tipo === 'no') return icono('no')
+  const [w, h, escala, x, y] = { puntos: [60, 13, 59, 59.5, 11.5], aro: [62, 32, 30, 31, 16] }[tipo] ?? [38, 38, 18.5, 19, 19] // de los puntos, solo la primera mitad
+  const c = crear('canvas', { width: w * 3, height: h * 3 }), g = c.getContext('2d')
+  c.style.width = w + 'px'
+  g.setTransform(3 * escala, 0, 0, 3 * escala, 3 * x, 3 * y)
+  pintar(g, tipo, EJEMPLO)
+  return c
+}
 
 function pintarFirmas() {
   firmas = [...delSitio, ...locales.filter(l => !delSitio.some(s => s.nombre.toLowerCase() === l.nombre.toLowerCase()))]
-  $('firmas').replaceChildren(...firmas.map(f => {
-    const l = document.createElement('label'), r = document.createElement('input'), i = new Image(), s = document.createElement('span')
-    l.className = 'firma'
-    Object.assign(r, { type: 'radio', name: 'firma', checked: f === firmaActual() })
-    r.onchange = () => { localStorage.ultima = f.id; pintarFirmas(); recolocar() }
-    Object.assign(i, { src: f.img, alt: '' })
-    s.textContent = f.nombre
-    l.append(r, i, s)
-    return l
-  }))
-  $('soltar').hidden = !firmas.length
-  $('quitar-firma').hidden = !locales.includes(firmaActual())
-  $('agregar').className = firmas.length ? '' : 'principal'
+  const f = firmaActual()
+  $('firmas').replaceChildren(...firmas.map(x => tarjeta('firma', 'firma', x === f, () => { localStorage.ultima = x.id; cambioFirma() }, crear('img', { src: x.img, alt: '' }), crear('span', { textContent: x.nombre }))))
+  $('quien').textContent = f ? `Firma ${f.nombre}` : 'Primero agrega una firma'
+  $('quitar-firma').hidden = !locales.includes(f)
+  $('agregar').className = f ? '' : 'principal'
+  $('s-sello').hidden = !llaveSellos || !f
+  $('s-comprobar').hidden = !llaveSellos
+  if (f && llaveSellos) pintarSelloDe(f)
+}
+let muestra = 0
+async function pintarSelloDe(f) {
+  const tipo = selloDe(f), esta = ++muestra
+  $('sellos').replaceChildren(...Object.entries(TIPOS).map(([k, nombre]) => tarjeta('sello', 'opcion-sello', k === tipo, () => elegirSello(k), miniatura(k), nombre)))
+  $('n-defecto').textContent = TIPOS[defecto]
+  $('predeterminar').hidden = tipo === defecto
+  $('nombre-previa').textContent = f.nombre
+  const { img } = tipo !== 'no' ? await dibujar(f, { tipo, figura: EJEMPLO, fecha: new Date() }) : engrosa(f) ? await dibujar(f, {}) : f
+  if (esta === muestra) $('previa').src = img // si no, ya eligió otro
+}
+function elegirSello(tipo) {
+  const f = firmaActual()
+  if (engrosa(f) && tipo === defecto) delete sellos[f.id]; else sellos[f.id] = tipo
+  localStorage.sellos = JSON.stringify(sellos)
+  cambioFirma()
+}
+$('predeterminar').onclick = () => { localStorage.defecto = defecto = selloDe(firmaActual()); elegirSello(defecto) }
+function cambioFirma() { // al volver a pintar, el foco sigue en la opción elegida
+  const grupo = document.activeElement?.name
+  pintarFirmas()
+  if (grupo) document.querySelector(`[name=${grupo}]:checked`)?.focus({ preventScroll: true })
+  recolocar()
 }
 function guardarFirmas(nuevas) {
   localStorage.firmas = JSON.stringify(nuevas) // si no cabe, lanza antes de cambiar nada
@@ -96,9 +147,8 @@ $('guardar').onclick = () => {
   try { guardarFirmas([...locales, f]) } catch { $('error-firma').textContent = 'No queda espacio para otra firma. Quita una que no uses.'; return }
   localStorage.ultima = f.id
   navigator.storage?.persist?.()
-  pintarFirmas()
   $('nueva').close()
-  recolocar()
+  cambioFirma()
 }
 $('nueva').querySelector('form').onsubmit = e => { e.preventDefault(); $('guardar').click() }
 $('quitar-firma').onclick = e => { // dos toques: el primero pregunta
@@ -112,7 +162,9 @@ $('quitar-firma').onclick = e => { // dos toques: el primero pregunta
 // ---------- Documentos ----------
 const docs = []
 let actual = null, elegido = 0
-const ancho = (p, d) => p.alto * d.firma.razon
+const firmaDe = (p, d) => p.sellada ? d.sellada : d.trazo // donde el dibujo no cabe va el sello en texto
+const veces = (p, d) => firmaDe(p, d).veces ?? 1
+const ancho = (p, d) => p.alto * firmaDe(p, d).razon
 const caja = (p, d) => ({ x: p.cx - ancho(p, d) / 2, y: p.y, w: ancho(p, d), h: p.alto })
 const ajustar = (p, d) => { // dentro de la hoja
   const h = d.paginas[p.pagina], w = ancho(p, d)
@@ -127,7 +179,7 @@ async function lienzoDe(page, escala) {
   return c
 }
 
-// ¿Está en blanco el lugar de la firma? Las rayas (filas casi llenas) no cuentan.
+// ¿Está en blanco el lugar de la firma? Las rayas (filas casi llenas) no cuentan; `p.raya` queda con la altura de la que cruza la firma por abajo.
 async function zonaLibre(d, p) {
   const E = 2, c = await lienzoDe(await d.pdf.getPage(p.pagina + 1), E), b = caja(p, d), H = d.paginas[p.pagina].alto
   const techo = Math.min(b.y + b.h, p.techo ?? Infinity), x = Math.max(0, Math.round(b.x * E)), y = Math.max(0, Math.round((H - techo) * E))
@@ -139,29 +191,63 @@ async function zonaLibre(d, p) {
   const fondo = hist.indexOf(Math.max(...hist)) // las casillas pueden ser grises
   if (fondo < 150) return false
   let tinta = 0
+  p.raya = 0
   for (let f = 0; f < h; f++) {
     let n = 0
     for (let q = 0; q < w; q++) { if (tono((f * w + q) * 4) < fondo - 55) n++ }
     if (n < w * 0.6) tinta += n
+    else if (techo - f / E - b.y < b.h * 0.6) p.raya ||= techo - f / E
   }
   // Medido: celdas vacías 0–1,5 % (se cuela la firma de arriba), celdas firmadas 20–22 %.
   return tinta <= w * h * (p.tipo === 'celda' ? 0.04 : 0.002)
 }
 
+async function ponerSello(d) {
+  const f = d.firma, tipo = selloDe(f), fecha = new Date()
+  Object.assign(d, { tipo, sello: null, sellada: f, trazo: f })
+  if (tipo === 'no') { if (engrosa(f)) d.trazo = d.sellada = await dibujar(f, {}); return }
+  d.sello = await sellar(fecha, d.paginas, llaveSellos)
+  d.sellada = await dibujar(f, { tipo, figura: d.sello, fecha })
+  d.trazo = await dibujar(f, { codigo: aTexto(d.sello) })
+}
+
+const MAS = 1.3 // la firma se propone así de más grande si el espacio está libre; si no, al tamaño que da el detector
 async function colocar(d) {
   d.firma = firmaActual()
+  await ponerSello(d)
+  d.yaFirmo = false
   const r = detectar(d.paginas, d.firma.nombre, aliasDe(d.firma))
   for (const p of [...r.puestos, ...r.opciones ?? []]) {
-    const antes = p.alto
-    p.alto = Math.min(p.alto, (p.anchoMax ?? (p.tipo === 'celda' ? 60 : 190)) / d.firma.razon)
-    if (p.tipo === 'casilla') p.y += (antes - p.alto) / 2 // sigue centrada en la casilla
-    ajustar(p, d)
-    p.sitio = caja(p, d)
+    const { alto: normal, cx, y } = p, fija = p.tipo === 'celda' || p.tipo === 'casilla', grande = fija ? normal : normal * MAS // esas ya llenan su fila
+    const encajar = (alto, sellada) => {
+      Object.assign(p, { cx, y, sellada, subida: 0 })
+      p.alto = Math.min(fija ? alto : alto * veces(p, d), // `alto` es el de la firma sola
+        (p.anchoMax ?? (p.tipo === 'celda' ? 60 : 190)) / firmaDe(p, d).razon)
+      if (p.tipo === 'casilla') p.y += (normal - p.alto) / 2 // sigue centrada en la casilla
+      if (d.sello && p.tipo === 'nombre') p.y = p.piso + (sellada ? 8 : 1) // ni el sello ni el código pisan el nombre
+      ajustar(p, d)
+      p.sitio = caja(p, d)
+    }
+    const cabe = async (alto, sellada) => {
+      encajar(alto, sellada)
+      if (sellada && p.alto / veces(p, d) < 16 || !await zonaLibre(d, p)) return false // más bajo, el sello no se lee
+      if (!d.sello || p.tipo !== 'nombre' || !p.raya) return true
+      p.subida = p.raya + 1.5 - p.y // se firma encima de la raya: si cruza el sello, no se lee
+      p.y += p.subida
+      ajustar(p, d)
+      p.sitio = caja(p, d)
+      return zonaLibre(d, p)
+    }
+    await cabe(grande, !!d.sello) || await cabe(normal, !!d.sello) || await cabe(normal, false) || await cabe(normal * 0.75, false) || encajar(normal, false)
   }
-  Object.assign(d, { confirmar: undefined, opciones: undefined, ...r, pag: (r.puestos[0] ?? r.opciones?.[0])?.pagina ?? d.paginas.length - 1 })
+  Object.assign(d, { confirmar: undefined, opciones: undefined, ...r, pag: (r.puestos[0] ?? r.opciones?.[0])?.pagina ?? d.registros[0]?.pagina ?? d.paginas.length - 1 })
   const duda = m => { d.seguro = false; d.motivo = m }
   if (d.puestos.some(p => d.girada[p.pagina])) duda('La página está girada.')
-  for (const p of d.puestos) if (p.piso && !await zonaLibre(d, p)) { duda('Ya hay algo escrito donde va la firma. ¿Ya está firmado?'); break }
+  for (const p of d.puestos) if (p.piso && !await zonaLibre(d, p)) {
+    if (d.registros.length) { Object.assign(d, { yaFirmo: true, puestos: [], seguro: false, motivo: '' }); break } // no se propone otra firma encima de la sellada
+    duda('Ya hay algo escrito donde va la firma. ¿Ya está firmado? No trae sello del Firmador: no puedo saber si es original.')
+    break
+  }
   if (d.seguro && !verificado(d)) duda('No pude comprobar el lugar.')
   if (d.opciones) {
     const ocupadas = []
@@ -174,8 +260,22 @@ async function colocar(d) {
   d.estado = 'revisar'
 }
 
+// Cambió el sello o quien firma: se ubica de nuevo. Lo que la persona movió o puso a mano se queda donde lo dejó.
+async function reubicar(d) {
+  const firma = d.firma, antes = d.puestos.map(p => ({ p, solo: p.alto / veces(p, d), quieto: enSitio(d, p) }))
+  await colocar(d)
+  if (firma !== d.firma) return
+  const nuevos = antes.map(({ p, solo, quieto }) => {
+    const igual = quieto && [...d.puestos, ...d.opciones ?? []].find(o => o.pagina === p.pagina && o.etiqueta === p.etiqueta && Math.abs(o.cx - p.cx) < 1)
+    const n = { ...igual || { ...p, sellada: !!d.sello } }
+    if (!igual) { n.alto = Math.min(solo * veces(n, d), 190 / firmaDe(n, d).razon); ajustar(n, d) }
+    return n
+  })
+  if (nuevos.length) { d.puestos = nuevos; d.pag = nuevos[0].pagina }
+}
+
 // Cada firma está sobre el nombre de quien firma, o sigue en el espacio que se detectó.
-const sobre = (d, p) => sobreNombre(p, ancho(p, d), d.nombres)
+const sobre = (d, p) => sobreNombre({ ...p, y: p.y - (p.subida ?? 0) }, ancho(p, d), d.nombres)
 const enSitio = (d, p) => p.sitio && dentro(caja(p, d), p.sitio)
 const elegida = (d, p) => p.etiqueta && enSitio(d, p)
 const verificado = d => d.puestos.some(p => sobre(d, p) || elegida(d, p)) && d.puestos.every(p => sobre(d, p) || enSitio(d, p))
@@ -206,23 +306,57 @@ async function soloCambioLaFirma(d, pdf) {
 
 async function estampar(d) {
   const salida = await PDFDocument.load(d.bytes, { updateMetadata: false })
-  const img = await salida.embedPng(d.firma.img)
+  await ponerSello(d) // con la hora de firmar, no la de abrir el PDF
+  const imgs = new Map(), letra = d.sello && !d.puestos.every(p => p.sellada) && await salida.embedFont(StandardFonts.HelveticaBold)
   for (const p of d.puestos) {
+    const f = firmaDe(p, d), img = imgs.get(f) ?? await incrustar(salida, f, Math.max(...d.puestos.map(p => caja(p, d).h)))
+    imgs.set(f, img)
     const page = await d.pdf.getPage(p.pagina + 1), v = page.getViewport({ scale: 1 }), b = caja(p, d)
     const [x, y] = v.convertToPdfPoint(b.x, v.height - b.y)
-    salida.getPage(p.pagina).drawImage(img, { x, y, width: b.w, height: b.h, rotate: degrees(v.rotation) })
+    const hoja = salida.getPage(p.pagina)
+    hoja.pushOperators(...drawImage(hoja.node.newXObject('Firma', img), { x, y, width: b.w, height: b.h, rotate: degrees(v.rotation), xSkew: degrees(0), ySkew: degrees(0) }))
+    if (letra && !p.sellada) { // el sello en texto ocupa el ancho de la firma, sobre su borde de abajo
+      const codigo = aTexto(d.sello), size = b.w / letra.widthOfTextAtSize(codigo, 1), [tx, ty] = v.convertToPdfPoint(b.x, v.height - b.y - size * COLA)
+      hoja.drawText(codigo, { x: tx, y: ty, size, font: letra, color: rgb(0.26, 0.22, 0.79), rotate: degrees(v.rotation) })
+    }
   }
   const bytes = await salida.save()
   // Comprobación: el resultado abre, tiene las mismas páginas y el mismo texto, y solo cambió donde va la firma.
-  const pdf = await abrir(bytes)
-  const texto = ps => JSON.stringify(ps.map(p => p.items.map(i => i.s)))
-  if (pdf.numPages !== d.pdf.numPages || texto(await leerTodo(pdf)) !== texto(d.paginas) || !await soloCambioLaFirma(d, pdf)) throw new Error('El resultado no coincide con el original')
+  const pdf = await abrir(bytes), leido = await leerTodo(pdf)
+  const texto = ps => JSON.stringify(ps.map(p => sinCodigos(p.texto)))
+  if (pdf.numPages !== d.pdf.numPages || texto(leido) !== texto(d.paginas) || !await soloCambioLaFirma(d, pdf)) throw new Error('El resultado no coincide con el original')
+  if (d.sello && !(await sellosDe(pdf, leido, d.puestos.map(p => p.pagina))).has(String(d.sello))) { // un fondo de color puede dejar ilegible el dibujo
+    if (!d.puestos.some(p => p.sellada)) throw new Error('El sello no se puede leer')
+    for (const p of d.puestos) p.sellada = false
+    return estampar(d)
+  }
   Object.assign(d, { salida: bytes, salidaPdf: pdf, estado: 'firmado' })
+}
+
+// Sellos de un PDF, en dibujo o en texto: { sello, pagina }, sin repetir.
+// ponytail: un tercio de segundo por hoja con imágenes; si pesa en PDF largos, mirar solo el recuadro de cada imagen.
+async function sellosDe(pdf, paginas, cuales = paginas.keys()) {
+  const hallados = new Map()
+  for (const n of new Set(cuales)) {
+    const agregar = sellos => { for (const s of sellos) if (!hallados.has(String(s))) hallados.set(String(s), { sello: s, pagina: n }) }
+    agregar(leerCodigos(paginas[n].texto))
+    const page = await pdf.getPage(n + 1), { fnArray } = await page.getOperatorList()
+    if (!fnArray.includes(pdfjs.OPS.paintImageXObject) && !fnArray.includes(pdfjs.OPS.paintInlineImageXObject)) continue // sin imágenes no hay dibujo
+    const { ancho, alto } = paginas[n], c = await lienzoDe(page, Math.min(4, Math.sqrt(16e6 / (ancho * alto))))
+    agregar(leer(c.getContext('2d').getImageData(0, 0, c.width, c.height)))
+  }
+  return hallados
 }
 
 async function leerTodo(pdf) {
   const out = []
-  for (let n = 1; n <= pdf.numPages; n++) out.push(await leerPagina(await pdf.getPage(n)))
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n), notas = await page.getAnnotations()
+    out.push({
+      ...await leerPagina(page),
+      campos: notas.flatMap(a => [a.fieldValue ?? '', a.contentsObj?.str ?? '']).map(String), // formularios y notas: se ven en la hoja pero no son su texto
+    })
+  }
   return out
 }
 
@@ -247,9 +381,10 @@ function fallo(d, e) {
 
 async function recibir(archivos) {
   if (!firmas.length) return $('agregar').click()
+  if (enFirmas()) history.back()
   const nuevos = [...archivos].map(a => ({ archivo: a, nombre: a.name, estado: 'leyendo' }))
   docs.unshift(...nuevos)
-  pintarLista()
+  ver(nuevos[0], true)
   for (const d of nuevos) {
     try {
       d.bytes = new Uint8Array(await d.archivo.arrayBuffer())
@@ -258,37 +393,53 @@ async function recibir(archivos) {
       d.girada = []
       for (let n = 1; n <= d.pdf.numPages; n++) d.girada.push((await d.pdf.getPage(n)).rotate !== 0)
       d.digital = new TextDecoder('latin1').decode(d.bytes).includes('/ByteRange')
+      d.registros = []
+      if (llaveSellos) for (const { sello, pagina } of (await sellosDe(d.pdf, d.paginas)).values()) d.registros.push({ pagina, ...await comprobar(sello, d.paginas, llaveSellos) })
       await colocar(d)
-      if (d.seguro) { await estampar(d); await descargar(d) }
+      if (d.seguro && !d.registros.length) { // si ya trae un sello, quizá solo quieren comprobarlo
+        await estampar(d)
+        await descargar(d)
+      }
     } catch (e) { fallo(d, e) }
-    pintarLista()
+    d === actual ? ver(d) : pintarLista()
   }
   const falta = nuevos.find(d => d.estado === 'revisar')
   ver(falta ?? nuevos[0], !!falta)
 }
 
-async function recolocar() { // cambió el firmante: lo pendiente se vuelve a ubicar
+let cola = Promise.resolve() // de a uno: quien prueba varios sellos seguidos no debe mezclar medidas
+const recolocar = () => cola = cola.then(async () => { // cambió la firma o el sello: lo pendiente se vuelve a ubicar
   if (!firmas.length) { docs.length = 0; return ver(null) }
-  for (const d of docs) if (d.estado === 'revisar') await colocar(d).catch(e => fallo(d, e))
+  for (const d of docs) if (d.estado === 'revisar') await reubicar(d).catch(e => fallo(d, e))
   ver(actual)
-}
+})
 
 // ---------- Pantalla ----------
-const ESTADOS = { leyendo: 'Leyendo…', revisar: 'Falta revisar', firmado: 'Firmado', error: 'No se firmó' }
+const cuando = fecha => { const [dia, hora] = fechaHora(fecha).split(/,? /); return `el ${dia} a las ${hora}` }
+const faltan = mudas => mudas.length ? `No puedo comparar ${mudas.length > 1 ? 'las hojas' : 'la hoja'} ${mudas.join(', ')}: ${mudas.length > 1 ? 'son imágenes' : 'es una imagen'}.` : ''
+const recuadro = (clase, titulo, ...hijos) => crear('div', { className: 'resultado' }, icono(clase), crear('h3', { className: clase, textContent: titulo }), ...hijos)
+const RESULTADO = { // lo que dice el sello que ya trae un PDF: clase, título y explicación
+  igual: r => ['bien', 'Firma original', `Sellada ${cuando(r.fecha)}. El texto sigue igual. ${faltan(r.mudas)}`],
+  cambio: r => ['mal', 'El sello no corresponde a este texto', `Es del ${cuando(r.fecha).slice(3)}. Lo cambiaron después o el sello viene de otro PDF.`],
+  imagen: r => ['ojo', 'Falta comparar el texto', `Trae un sello del ${cuando(r.fecha).slice(3)}, pero este PDF es una imagen. Compáralo con el original en Firmas.`],
+  ajeno: () => ['mal', 'El sello no salió de este Firmador', 'No lo tomes como original.'],
+}
+const estadoDe = d => { // icono, y qué dice en la lista
+  if (d.estado === 'leyendo') return ['espera', 'Leyendo…']
+  if (d.estado === 'error') return ['mal', 'No se firmó']
+  if (d.estado === 'firmado') return ['bien', `Firmado por ${d.firma.nombre}`]
+  if (!d.registros.length) return ['ojo', 'Falta revisar']
+  const clases = d.registros.map(r => RESULTADO[r.caso](r)[0]), clase = ['mal', 'ojo', 'bien'].find(c => clases.includes(c))
+  return [clase, clase === 'bien' ? 'Firma original' : 'Revisa el sello']
+}
 function pintarLista() {
   document.body.classList.toggle('con-docs', docs.length > 0)
   $('t-soltar').textContent = docs.length ? 'Firmar otro PDF' : 'Elegir PDF'
   $('lista').replaceChildren(...docs.map(d => {
-    const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span')
-    b.type = 'button'
-    b.disabled = d.estado === 'leyendo'
+    const [clase, texto] = estadoDe(d), b = crear('button', { type: 'button', disabled: d.estado === 'leyendo' }, icono(clase), crear('b', { textContent: d.nombre }), crear('small', { className: clase, textContent: texto }))
     b.setAttribute('aria-current', d === actual)
     b.onclick = () => ver(d, true)
-    n.textContent = d.nombre
-    s.textContent = d.estado === 'firmado' ? `Firmado por ${d.firma.nombre}` : ESTADOS[d.estado]
-    s.className = d.estado
-    b.append(n, s); li.append(b)
-    return li
+    return crear('li', {}, b)
   }))
 }
 
@@ -298,23 +449,30 @@ function ver(d, mover) {
   pintarLista()
   $('visor').hidden = !d
   if (!d) return
-  const error = d.estado === 'error', firmado = d.estado === 'firmado'
+  const error = d.estado === 'error', firmado = d.estado === 'firmado', leyendo = d.estado === 'leyendo'
   $('t-visor').textContent = d.nombre
-  $('aviso').textContent = error ? d.motivo : firmado || d.confirmar ? '' : d.motivo
-  $('hoja').hidden = $('barra').hidden = error
-  $('paginas').hidden = error || d.paginas.length < 2
+  $('registros').replaceChildren(...error ? [recuadro('mal', 'No se firmó', crear('p', { textContent: d.motivo }))]
+    : (d.registros ?? []).map(r => { const [clase, titulo, texto] = RESULTADO[r.caso](r); return recuadro(clase, titulo, crear('p', { textContent: texto })) }))
+  $('aviso').textContent = error || leyendo || firmado || d.confirmar ? '' : d.motivo
+  $('esqueleto').hidden = !leyendo
+  $('hoja').hidden = $('barra').hidden = error || leyendo
+  $('paginas').hidden = error || leyendo || d.paginas.length < 2
+  if (leyendo) return mover && $('visor').scrollIntoView({ block: 'start' })
   $('otra').hidden = $('quitar').hidden = $('firmar').hidden = firmado
-  $('corregir').hidden = !firmado
-  $('descargar').hidden = !firmado || !!app
+  const yo = firmaActual(), cambio = firmado && (d.firma !== yo || d.tipo !== selloDe(yo)) // eligió otra firma u otro sello después de firmar
+  $('corregir').hidden = !firmado || cambio
+  $('refirmar').hidden = !cambio
+  $('refirmar').textContent = 'Firmar de nuevo ' + (d.firma !== yo ? 'con esta firma' : selloDe(yo) === 'no' ? 'sin sello' : `con ${TIPOS[selloDe(yo)]}`)
+  $('descargar').hidden = !firmado
   $('whatsapp').hidden = !firmado || !d.uri
   $('compartir').hidden = !firmado || !(app ? d.uri : navigator.canShare?.({ files: [archivoFirmado(d)] }))
   const celular = !app && matchMedia('(pointer: coarse)').matches && !$('compartir').hidden // el iPhone puede frenar la descarga automática
   if (app) $('compartir').textContent = 'Otra app'
   $('compartir').className = celular ? 'principal' : ''
-  $('descargar').className = celular ? '' : 'principal'
+  $('descargar').className = celular || app ? '' : 'principal'
   if (!error) pintarPagina()
-  if (!mover) return
-  const p = !error && (d.puestos[0] ?? d.opciones?.[0]) // la firma, a la vista y por encima de la barra fija
+  if (!mover || enFirmas()) return
+  const p = !error && !(d.estado === 'revisar' && d.registros.length) && (d.puestos[0] ?? d.opciones?.[0]) // la firma, a la vista y por encima de la barra fija
   if (p) {
     const r = $('hoja').getBoundingClientRect()
     scrollBy(0, r.top + r.height * (1 - (p.y + p.alto / 2) / d.paginas[p.pagina].alto) - (innerHeight - $('barra').offsetHeight) / 2)
@@ -324,6 +482,7 @@ function ver(d, mover) {
 
 let turno = 0
 async function pintarPagina() {
+  if (enFirmas()) return // la hoja no está a la vista: al volver se pinta
   const d = actual, t = ++turno
   $('pagina').textContent = `${d.pag + 1} de ${d.paginas.length}`
   $('anterior').disabled = d.pag === 0
@@ -351,19 +510,21 @@ function pintarSellos() {
 
 const libre = d => d.estado === 'revisar' && !d.puestos.length && !d.opciones?.length // tocar la hoja pone la firma
 
+const peso = bytes => bytes.length < 1e6 ? `${Math.round(bytes.length / 1024)} KB` : `${(bytes.length / 1048576).toFixed(1).replace('.', ',')} MB`
 function pintarVerificacion() {
   const d = actual, hay = d.puestos.length > 0, bien = verificado(d)
   if (d.estado === 'firmado') {
     $('verif').className = 'bien'
-    return $('verif').textContent = `Listo. La firma quedó ${bien ? lugar(d) : 'donde la pusiste'}.${!app ? '' : d.uri ? ' El PDF está en Descargas.' : ' No pude guardar el PDF en Descargas.'}`
+    return $('verif').replaceChildren(`Listo. La firma quedó ${bien ? lugar(d) : 'donde la pusiste'}${d.sello ? ', con sello' : ''}.`,
+      crear('small', { className: 'suave', textContent: `El PDF pasó de ${peso(d.bytes)} a ${peso(d.salida)}.${!app ? '' : d.uri ? ' Está en Descargas.' : ' No pude guardarlo en Descargas.'}` }))
   }
   $('verif').className = bien ? 'bien' : hay ? 'mal' : ''
-  $('verif').textContent = !hay ? (d.opciones?.length ? `Toca el espacio donde firma ${d.firma.nombre}.` : `Toca la hoja donde va la firma de ${d.firma.nombre}.`)
+  $('verif').textContent = !hay ? (d.opciones?.length ? `Toca el espacio donde firma ${d.firma.nombre}.` : d.yaFirmo ? 'Si falta otra firma, toca la hoja donde va.' : `Toca la hoja donde va la firma de ${d.firma.nombre}.`)
     : d.confirmar && bien ? d.motivo
     : bien ? `La firma está ${lugar(d)}.`
     : `La firma no está sobre el nombre de ${d.firma.nombre}.`
   $('firmar').textContent = d.confirmar && bien ? 'Sí, es la misma persona: firmar' : bien || !hay ? (app ? 'Firmar' : 'Firmar y descargar') : 'Firmar ahí de todos modos'
-  $('firmar').disabled = $('quitar').disabled = !hay
+  $('firmar').hidden = $('quitar').hidden = !hay
   $('otra').textContent = hay ? 'Otra firma' : 'En otro lugar'
 }
 
@@ -400,7 +561,7 @@ function sello(d, p, i) {
   b.setAttribute('role', 'button')
   b.setAttribute('aria-label', `Firma de ${d.firma.nombre}. Muévela con las flechas, cambia el tamaño con más y menos.`)
   b.setAttribute('aria-pressed', i === elegido)
-  Object.assign(img, { src: d.firma.img, alt: '', draggable: false })
+  Object.assign(img, { src: firmaDe(p, d).vista ?? firmaDe(p, d).img, alt: '', draggable: false })
   b.append(img, ...[[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sy]) => {
     const a = document.createElement('span')
     a.className = `asa ${sy > 0 ? 'arriba' : 'abajo'} ${sx > 0 ? 'der' : 'izq'}`
@@ -426,7 +587,7 @@ function sello(d, p, i) {
     const paso = e.shiftKey ? 10 : 1, mover = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
     const tam = { '+': 1, '=': 1, '-': -1 }[e.key]
     if (mover) { p.cx += mover[0] * paso; p.y += mover[1] * paso; ubicar() }
-    else if (tam) escalar(caja(p, d), [1, 1], tam * 2 * d.firma.razon, tam * 2)
+    else if (tam) escalar(caja(p, d), [1, 1], tam * 2 * firmaDe(p, d).razon, tam * 2)
     else if (e.key === 'Delete' || e.key === 'Backspace') $('quitar').click()
     else return
     e.preventDefault()
@@ -438,8 +599,8 @@ function sello(d, p, i) {
 
 $('quitar').onclick = () => { actual.puestos.splice(elegido, 1); elegido = Math.max(0, elegido - 1); pintarSellos() }
 function poner(cx, medio) {
-  const d = actual, alto = Math.min(33, 190 / d.firma.razon)
-  elegido = d.puestos.push({ pagina: d.pag, cx, y: medio - alto / 2, alto, tipo: 'manual' }) - 1
+  const d = actual, alto = Math.min(33 * MAS * (d.sellada.veces ?? 1), 190 / d.sellada.razon)
+  elegido = d.puestos.push({ pagina: d.pag, cx, y: medio - alto / 2, alto, tipo: 'manual', sellada: !!d.sello }) - 1
   pintarSellos()
 }
 $('otra').onclick = () => { const h = actual.paginas[actual.pag]; poner(h.ancho / 2, h.alto / 2); $('capa').lastElementChild.scrollIntoView({ block: 'center' }) }
@@ -452,7 +613,7 @@ $('anterior').onclick = () => { actual.pag--; pintarPagina() }
 $('siguiente').onclick = () => { actual.pag++; pintarPagina() }
 $('firmar').onclick = async () => {
   const d = actual
-  $('firmar').disabled = true
+  Object.assign($('firmar'), { disabled: true, textContent: 'Firmando…' })
   const reconocido = verificado(d) && d.confirmar
   try {
     await estampar(d)
@@ -462,34 +623,118 @@ $('firmar').onclick = async () => {
   $('firmar').disabled = false
   if (d === actual) ver(d, true); else pintarLista()
 }
-$('descargar').onclick = () => descargar(actual)
+$('descargar').onclick = async () => {
+  const d = actual
+  await descargar(d)
+  if (!app) return // el navegador ya muestra la descarga; Android no avisa nada
+  if (d === actual) ver(d)
+  $('descargar').textContent = d.uri ? 'Guardado' : 'No se guardó'
+  setTimeout(() => { $('descargar').textContent = 'Descargar' }, 2500)
+}
 $('whatsapp').onclick = () => app.enviar(actual.uri, true)
 $('compartir').onclick = () => app ? app.enviar(actual.uri, false) : navigator.share({ files: [archivoFirmado(actual)] }).catch(() => {}) // cancelar no es un error
 $('corregir').onclick = () => { Object.assign(actual, { estado: 'revisar', motivo: '', confirmar: undefined }); ver(actual, true) }
+$('refirmar').onclick = async () => {
+  const d = actual
+  Object.assign($('refirmar'), { disabled: true, textContent: 'Firmando…' })
+  try {
+    await reubicar(d)
+    if (d.puestos.length && !d.confirmar) { await estampar(d); await descargar(d) } // si no hay un lugar claro, queda para revisar
+  } catch (e) { fallo(d, e) }
+  $('refirmar').disabled = false
+  if (d === actual) ver(d, true); else pintarLista()
+}
 
-const abierto = () => !document.querySelector('main').hidden && !$('nueva').open
+// ---------- Firmas: la vista donde se configura todo. Es un paso del historial, para que "atrás" vuelva al inicio ----------
+const enFirmas = () => !!history.state?.firmas
+let abierta = false, altura = 0
+function pintarVista() {
+  if (!abierta) return
+  $('config').hidden = !enFirmas()
+  $('inicio').hidden = enFirmas()
+  if (!enFirmas()) { comprobado = null; pintarComprobado(); if (actual) ver(actual) }
+  scrollTo(0, enFirmas() ? 0 : altura)
+}
+addEventListener('popstate', pintarVista)
+$('ajustes').onclick = () => { altura = scrollY; history.pushState({ firmas: true }, ''); pintarVista() }
+$('volver').onclick = () => history.back()
+
+// ---------- Comprobar una firma: ¿el sello es de este documento? ----------
+let comprobado = null, comparando = false // { nombre, paginas, sellos, motivo, con: { nombre, paginas, motivo } }
+async function leerPDF(archivo) {
+  const x = { nombre: archivo.name }
+  try {
+    const pdf = await abrir(new Uint8Array(await archivo.arrayBuffer()))
+    x.paginas = await leerTodo(pdf)
+    x.sellos = [...(await sellosDe(pdf, x.paginas)).values()].map(s => s.sello)
+  } catch (e) { fallo(x, e); if (/^No pude/.test(x.motivo)) x.motivo = 'No pude leerlo.' }
+  return x
+}
+async function comprobarPDF(archivo, original) {
+  const antes = comprobado, este = comprobado = { nombre: original ? antes.nombre : archivo.name, leyendo: true }
+  await pintarComprobado()
+  const leido = await leerPDF(archivo)
+  if (comprobado !== este) return // eligió otro mientras tanto
+  comprobado = original ? { ...antes, con: leido } : leido
+  await pintarComprobado()
+  $('comprobado').scrollIntoView({ block: 'nearest' })
+}
+async function dictamen({ nombre, paginas, sellos, motivo, leyendo, con }) { // clase, título, puntos y si se puede comparar con el original
+  if (leyendo) return ['espera', 'Comprobando…', []]
+  if (motivo) return ['mal', 'No pude abrirlo', [['mal', motivo]]]
+  if (!sellos.length) return ['ojo', 'No encontré un sello', [['ojo', 'No puedo saber si la firma es original. Solo se comprueban las firmas con sello, y en un escaneo borroso puede no leerse.']]]
+  const r = await Promise.all(sellos.map(s => comprobar(s, paginas, llaveSellos))), hay = caso => r.some(x => x.caso === caso)
+  if (hay('ajeno')) return ['mal', 'El sello no salió de este Firmador', [['mal', 'No lo tomes como original.']]]
+  const salio = r.map(x => ['bien', `El sello salió de tu Firmador, ${cuando(x.fecha)}.`]), mudas = faltan(r[0].mudas)
+  if (!hay('cambio') && !hay('imagen')) return ['bien', 'La firma es de este documento', [...salio, ['bien', 'El texto es el mismo que se firmó.'], ...mudas ? [['ojo', mudas]] : []]]
+  if (con) {
+    const c = con.motivo ? [] : await Promise.all(sellos.map(s => comprobar(s, con.paginas, llaveSellos)))
+    if (con.motivo || c.some(x => x.caso === 'imagen')) return ['ojo', 'No pude comparar', [...salio, ['ojo', `«${con.nombre}»: ${con.motivo ?? 'también es una imagen. Elige el PDF original, con texto.'}`]], true]
+    if (c.some(x => x.caso === 'cambio')) return ['mal', 'La firma no es de ese documento', [...salio, ['mal', `El sello no coincide con «${con.nombre}».`]], true]
+    return [hay('cambio') ? 'ojo' : 'bien', 'La firma es del documento original', [...salio, ['bien', `El sello coincide con «${con.nombre}».`], ['ojo', `Revisa tú que «${nombre}» diga lo mismo que ese PDF.`]]]
+  }
+  return hay('imagen') ? ['ojo', 'Falta comparar el texto', [...salio, ['ojo', 'Es un escaneo y no puedo leer su texto. Elige el PDF original para saber si la firma es de ese documento.']], true]
+    : ['mal', 'La firma no es de este documento', [...salio, ['mal', 'El texto no es el que se firmó: lo cambiaron después o copiaron la firma de otro PDF. Si es un escaneo con texto reconocido, compáralo con el original.']], true]
+}
+async function pintarComprobado() {
+  const este = comprobado, d = este && await dictamen(este)
+  if (este !== comprobado) return
+  $('comprobar').textContent = este ? 'Elegir otro PDF' : 'Elegir PDF firmado'
+  $('comparar').hidden = !d?.[3]
+  $('comparar').textContent = este?.con ? 'Comparar con otro PDF' : 'Elegir PDF original'
+  if (!d) return $('comprobado').replaceChildren()
+  const [clase, titulo, puntos] = d
+  $('comprobado').replaceChildren(recuadro(clase, titulo, crear('small', { textContent: este.nombre }), ...puntos.length ? [crear('ul', {}, ...puntos.map(([c, t]) => crear('li', {}, icono(c), crear('span', { textContent: t }))))] : []))
+}
+$('comprobar').onclick = () => { comparando = false; $('para-comprobar').click() }
+$('comparar').onclick = () => { comparando = true; $('para-comprobar').click() }
+$('para-comprobar').onchange = e => { if (e.target.files[0]) comprobarPDF(e.target.files[0], comparando); e.target.value = '' }
+
+const abierto = () => abierta && !$('nueva').open
 $('archivos').onchange = e => { recibir(e.target.files); e.target.value = '' }
 addEventListener('dragover', e => { e.preventDefault(); if (!abierto()) return; document.body.classList.add('encima') })
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('encima') })
 addEventListener('drop', e => {
   e.preventDefault()
   document.body.classList.remove('encima')
-  if (abierto() && e.dataTransfer.files.length) recibir(e.dataTransfer.files)
+  if (!abierto() || !e.dataTransfer.files.length) return
+  if (enFirmas() && llaveSellos) comprobarPDF(e.dataTransfer.files[0]); else recibir(e.dataTransfer.files)
 })
 
 // ---------- Candado: la contraseña abre las firmas del sitio ----------
 async function entrar(llave) {
-  const lista = JSON.parse(await descifrar(CIFRADO, llave)) // lanza si la contraseña no es
+  const dentro = JSON.parse(await descifrar(CIFRADO, llave)), lista = dentro.firmas ?? dentro // lanza si la contraseña no es. Sin .firmas: cifrado de antes de los sellos
+  llaveSellos = dentro.llave
   delSitio = []
-  for (const { nombre, tipo, datos } of lista) {
-    try { delSitio.push({ id: 'sitio:' + nombre, nombre, ...await limpiarImagen(new Blob([Uint8Array.from(atob(datos), c => c.charCodeAt(0))], { type: tipo })) }) }
+  for (const { nombre, tipo, datos, sello } of lista) {
+    try { delSitio.push({ id: 'sitio:' + nombre, nombre, sello, ...await limpiarImagen(new Blob([Uint8Array.from(atob(datos), c => c.charCodeAt(0))], { type: tipo })) }) }
     catch (e) { console.error(e); $('error-firmas').textContent += `No pude abrir la imagen de ${nombre}. ` }
   }
   mostrar()
 }
 // "Abrir con Firmador": Android guarda el PDF y la página lo recoge en cuanto está abierta.
 window.recibirDeApp = async () => {
-  if (!app || document.querySelector('main').hidden) return
+  if (!app || !abierta) return
   const nuevos = JSON.parse(app.pendientes())
   if (!nuevos.length) return
   $('nueva').close()
@@ -501,9 +746,10 @@ window.recibirDeApp = async () => {
 function mostrar() {
   $('carga').hidden = true
   $('candado').hidden = true
-  document.querySelector('main').hidden = false
   $('bloquear').hidden = !CIFRADO
+  abierta = true
   pintarFirmas()
+  pintarVista()
   recibirDeApp()
 }
 $('candado').onsubmit = async e => {
@@ -518,7 +764,7 @@ $('candado').onsubmit = async e => {
   } catch { $('error-clave').textContent = 'Esa contraseña no abre las firmas.'; $('clave').select() }
   Object.assign($('entrar'), { disabled: false, textContent: 'Abrir' })
 }
-$('bloquear').onclick = () => { localStorage.removeItem('firmador-llave'); location.reload() }
+$('bloquear').onclick = () => { localStorage.removeItem('firmador-llave'); addEventListener('popstate', () => location.reload()); history.back() }
 
 if (!CIFRADO) mostrar()
 else try { await entrar(await importar(localStorage['firmador-llave'])) }

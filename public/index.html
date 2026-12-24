@@ -17,49 +17,47 @@
 <body>
 <p id="carga">Abriendo… Si esta pantalla no cambia, actualiza el navegador.</p>
 <form id="candado" hidden>
+  <img src="icono.png" alt="">
   <h1>Firmador</h1>
   <p>Las firmas están cifradas. Escribe la contraseña para abrirlas.</p>
   <label for="clave">Contraseña</label>
-  <input type="password" id="clave" autocomplete="current-password" required>
+  <input type="password" id="clave" class="entrada" autocomplete="current-password" required>
   <label class="casilla"><input type="checkbox" id="recordar" checked> Recordar en este dispositivo</label>
   <p id="error-clave" role="alert"></p>
   <button id="entrar" class="principal">Abrir</button>
 </form>
 
-<main hidden>
-  <header class="fila">
+<main id="inicio" hidden>
+  <header>
+    <img src="icono.png" alt="">
     <h1>Firmador</h1>
-    <button type="button" id="bloquear" class="discreto" hidden>Bloquear</button>
+    <button type="button" id="ajustes" class="con-icono"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/></svg>Firmas</button>
   </header>
 
   <div id="panel">
-    <section aria-labelledby="t-firmas">
-      <h2 id="t-firmas">¿Quién firma?</h2>
-      <div id="firmas" role="radiogroup" aria-labelledby="t-firmas"></div>
-      <button type="button" id="agregar">Agregar firma</button>
-      <button type="button" id="quitar-firma" class="discreto" hidden>Quitar esta firma</button>
-      <p id="error-firmas" role="alert"></p>
-    </section>
-
-    <label id="soltar" hidden>
+    <label id="soltar">
       <input type="file" id="archivos" accept="application/pdf,.pdf" multiple>
       <strong id="t-soltar">Elegir PDF</strong>
       <span class="solo-raton">o suéltalo en cualquier parte</span>
+      <span id="quien"></span>
     </label>
-
     <ul id="lista" aria-label="Documentos"></ul>
   </div>
 
   <section id="visor" aria-labelledby="t-visor" hidden>
-    <h2 id="t-visor"></h2>
+    <div class="titulo">
+      <h2 id="t-visor"></h2>
+      <div id="paginas">
+        <button type="button" id="anterior" class="discreto solo-icono" aria-label="Página anterior"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <span id="pagina"></span>
+        <button type="button" id="siguiente" class="discreto solo-icono" aria-label="Página siguiente"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+    </div>
+    <div id="registros" role="status"></div>
     <p id="aviso" role="status"></p>
+    <div id="esqueleto" hidden><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div id="hoja"><canvas id="lienzo"></canvas><div id="capa"></div></div>
     <div id="barra">
-      <div id="paginas" class="fila">
-        <button type="button" id="anterior">Anterior</button>
-        <span id="pagina"></span>
-        <button type="button" id="siguiente">Siguiente</button>
-      </div>
       <p id="verif" role="status"></p>
       <div class="fila">
         <button type="button" id="firmar" class="principal">Firmar y descargar</button>
@@ -67,6 +65,7 @@
         <button type="button" id="compartir">Guardar o enviar</button>
         <button type="button" id="descargar" class="principal">Descargar</button>
         <button type="button" id="corregir">Corregir</button>
+        <button type="button" id="refirmar">Firmar de nuevo</button>
         <button type="button" id="otra">Otra firma</button>
         <button type="button" id="quitar">Quitar</button>
       </div>
@@ -74,11 +73,49 @@
   </section>
 </main>
 
+<main id="config" hidden>
+  <header>
+    <button type="button" id="volver" class="discreto con-icono"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Volver</button>
+    <h1>Firmas</h1>
+    <button type="button" id="bloquear" class="discreto">Bloquear</button>
+  </header>
+
+  <section aria-labelledby="t-firmas">
+    <h2 id="t-firmas">¿Quién firma?</h2>
+    <div id="firmas" role="radiogroup" aria-labelledby="t-firmas"></div>
+    <div class="fila">
+      <button type="button" id="agregar">Agregar firma</button>
+      <button type="button" id="quitar-firma" class="discreto" hidden>Quitar esta firma</button>
+    </div>
+    <p id="error-firmas" role="alert"></p>
+  </section>
+
+  <section id="s-sello" aria-labelledby="t-sellos">
+    <h2 id="t-sellos">Sello de esta firma</h2>
+    <div id="papel"><img id="previa" alt=""><p id="nombre-previa"></p></div>
+    <div id="sellos" role="radiogroup" aria-labelledby="t-sellos"></div>
+    <div id="defecto">
+      <span role="status">Predeterminado: <b id="n-defecto"></b></span>
+      <button type="button" id="predeterminar">Hacer predeterminado</button>
+    </div>
+    <p class="suave">El sello guarda la fecha, la hora y la huella del texto que firmaste.</p>
+  </section>
+
+  <section id="s-comprobar" aria-labelledby="t-comprobar">
+    <h2 id="t-comprobar">Comprobar una firma</h2>
+    <p class="suave">Elige un PDF firmado. La app compara la huella del sello con el texto del documento.</p>
+    <button type="button" id="comprobar">Elegir PDF firmado</button>
+    <input type="file" id="para-comprobar" accept="application/pdf,.pdf" aria-label="PDF para comprobar" hidden>
+    <div id="comprobado" role="status"></div>
+    <button type="button" id="comparar" hidden>Elegir PDF original</button>
+  </section>
+</main>
+
 <dialog id="nueva" aria-labelledby="t-nueva">
   <form method="dialog">
     <h2 id="t-nueva">Agregar firma</h2>
     <label for="nombre">Nombre completo</label>
-    <input id="nombre" autocomplete="off" required aria-describedby="ayuda-nombre">
+    <input id="nombre" class="entrada" autocomplete="off" required aria-describedby="ayuda-nombre">
     <small id="ayuda-nombre">Con los nombres y apellidos que aparecen en los documentos.</small>
     <label for="imagen">Imagen de la firma</label>
     <input id="imagen" type="file" accept="image/*" required>

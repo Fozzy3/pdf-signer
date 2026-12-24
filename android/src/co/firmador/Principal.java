@@ -85,6 +85,10 @@ public class Principal extends Activity {
     web.evaluateJavascript("window.recibirDeApp?.()", null);
   }
 
+  @Override public void onBackPressed() { // de la vista Firmas al inicio; del inicio, afuera
+    if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+  }
+
   private void recibir(Intent i) {
     if ((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // volver desde "recientes" no repite el PDF
     if (Intent.ACTION_VIEW.equals(i.getAction())) agregar(i.getData());

@@ -1,8 +1,8 @@
 // AES-GCM con llave derivada de la contraseña (PBKDF2-SHA256). Igual en el navegador y en cifrar.mjs.
 // Formato: sal(16) | iv(12) | cifrado, en base64. Si la contraseña está mal o el archivo cambió, descifrar lanza.
 const { subtle } = crypto, AES = { name: 'AES-GCM', length: 256 }
-const aB64 = b => btoa(Array.from(new Uint8Array(b), c => String.fromCharCode(c)).join(''))
-const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+export const aB64 = b => btoa(Array.from(new Uint8Array(b), c => String.fromCharCode(c)).join(''))
+export const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 
 async function derivar(pass, salt) {
   const base = await subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey'])

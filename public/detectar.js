@@ -158,7 +158,7 @@ export async function leerPagina(page) {
   const vista = page.getViewport({ scale: 1 })
   const { items } = await page.getTextContent()
   return {
-    ancho: vista.width, alto: vista.height,
+    ancho: vista.width, alto: vista.height, texto: items.map(i => i.str).join(''), // todo, también lo vertical
     items: items.flatMap(i => {
       const [a, b, , , e, f] = i.transform
       const [x, y] = vista.convertToViewportPoint(e, f), [x2, y2] = vista.convertToViewportPoint(e + a, f + b)
